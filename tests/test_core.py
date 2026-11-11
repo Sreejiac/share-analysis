@@ -246,3 +246,23 @@ def test_evidence_sections_use_code_written_points():
     section_six = text.split("### 6.")[1].split("### 7.")[0]
     assert "Free cash flow" in section_six and "Earnings growth" in text.split("### 7.")[1]
     assert "### 9." in text and "### 2." in report.followup_context(text) and "### 6." not in report.followup_context(text)
+
+
+def test_database_row_reads_by_name_and_position():
+    from research.db import Row
+    r = Row(["isin", "close"], ["INE1", 12.5])
+    assert r["isin"] == r[0] == "INE1" and r[1] == 12.5 and dict(r) == {"isin": "INE1", "close": 12.5}
+    same_name = Row(["?column?", "?column?"], [305, 1108])
+    assert same_name[0] == 305 and same_name[1] == 1108
+
+
+def test_keyword_query_and_vector_literal_are_safe_for_postgres():
+    assert rag.keyword_query("Q2 results: profit & debt!") == "Q2 | results | profit | debt"
+    assert rag.keyword_query("a ! &") == ""
+    assert rag.vector_literal([0.5, -1]) == "[0.500000,-1.000000]"
+    assert "\x00" not in "".join(rag.chunk_text("bad\x00byte text"))
+
+
+def test_dedupe_key_is_stable_and_separates_shares():
+    a = rag.dedupe_key("INE1", "news", "https://x/1")
+    assert a == rag.dedupe_key("INE1", "news", "https://x/1") != rag.dedupe_key("INE2", "news", "https://x/1")

@@ -14,9 +14,9 @@ from yfinance.exceptions import YFRateLimitError
 from . import bars
 from . import indicators as ind
 from . import universe as uni
-from .config import (IST, IT_SECTOR, MARKET_BENCHMARK, PRICE_CAP, ROWS_IT_SECTOR, ROWS_PER_SECTOR,
-                     SECTOR_BENCHMARKS, SNAPSHOT_DIR, UNCLASSIFIED, USER_AGENT)
-from .db import connect
+from .config import (BAR_KEEP_DAYS, IST, IT_SECTOR, MARKET_BENCHMARK, PRICE_CAP, ROWS_IT_SECTOR, ROWS_PER_SECTOR,
+                     SECTOR_BENCHMARKS, SNAPSHOT_DIR, SNAPSHOT_KEEP_DAYS, UNCLASSIFIED, USER_AGENT)
+from .db import connect, copy_rows, read_df
 
 log = logging.getLogger("refresh")
 CR = 1e7
@@ -61,10 +61,9 @@ def update_meta(pending: list[tuple[str, str]], budget_s: float) -> int:
             results = list(pool.map(_fetch_meta, pending[i:i + 4]))
             for isin, info, _ in results:
                 if info and (info.get("sector") or info.get("marketCap")):
-                    c.execute("UPDATE instruments SET sector=?, industry=?, market_cap=?, meta_updated=? WHERE isin=?",
+                    c.execute("UPDATE instruments SET sector=%s, industry=%s, market_cap=%s, meta_updated=%s WHERE isin=%s",
                               (info.get("sector"), info.get("industry"), info.get("marketCap"), stamp, isin))
                     done += 1
-            c.commit()
             if any(hit for *_, hit in results):
                 limited += 1
                 log.warning("Yahoo rate limit reached; pausing")
@@ -158,12 +157,12 @@ def apply_index_sectors() -> int:
     d = pd.read_csv(io.BytesIO(r.content))
     rows = [(INDUSTRY_TO_SECTOR[x.Industry], x.Industry, x.isin) for x in d.rename(columns={"ISIN Code": "isin"}).itertuples() if x.Industry in INDUSTRY_TO_SECTOR]
     with connect() as c:
-        c.executemany("UPDATE instruments SET sector=?, industry=? WHERE isin=?", rows)
+        c.cursor().executemany("UPDATE instruments SET sector=%s, industry=%s WHERE isin=%s", rows)
     return len(rows)
 
 
 def _no_actions() -> bool:
-    with bars._connect() as c:
+    with connect() as c:
         return c.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 0
 
 
@@ -199,7 +198,7 @@ def run_refresh(meta_budget_s: float = 900) -> dict:
 
     with connect() as c:
         members = {r[0] for r in c.execute("SELECT isin FROM list_members")}
-        inst = pd.read_sql("SELECT * FROM instruments", c)
+    inst = read_df("SELECT * FROM instruments")
     inst = inst[inst["isin"].isin(all_shares["isin"])].astype(object)
     inst = inst.where(inst.notna(), None)
     work = inst[(inst["close"] <= PRICE_CAP) | inst["isin"].isin(members)].copy()
@@ -243,8 +242,7 @@ def run_refresh(meta_budget_s: float = 900) -> dict:
         apply_index_sectors()
     except Exception as e:  # earlier labels stay in place if the list is unavailable
         notes.append(f"NSE index industry list not updated ({type(e).__name__}).")
-    with connect() as c:
-        fresh = pd.read_sql("SELECT isin, sector, industry, market_cap FROM instruments", c).set_index("isin")
+    fresh = read_df("SELECT isin, sector, industry, market_cap FROM instruments").set_index("isin")
     work = work.drop(columns=["sector", "industry", "market_cap"]).join(fresh, on="isin")
     work = work.astype(object).where(work.notna(), None)
 
@@ -282,13 +280,14 @@ def run_refresh(meta_budget_s: float = 900) -> dict:
     table = snap.assign(under_cap=snap["under_cap"].astype(int)).astype(object)
     table = table.where(table.notna(), None)
     cols = list(table.columns)
-    with connect() as c:
-        c.execute("DELETE FROM snapshots WHERE snapshot_date=?", (snapshot_date,))
-        c.executemany(f"INSERT INTO snapshots ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
-                      table.itertuples(index=False, name=None))
-        c.executemany("""INSERT INTO list_members VALUES (?,?,?)
-                         ON CONFLICT(isin) DO UPDATE SET last_seen=excluded.last_seen""",
-                      [(i, snapshot_date, snapshot_date) for i in shown["isin"]])
+    with connect() as c, c.transaction():
+        c.execute("DELETE FROM snapshots WHERE snapshot_date = %s OR snapshot_date < %s",
+                  (snapshot_date, (started.date() - timedelta(days=SNAPSHOT_KEEP_DAYS)).isoformat()))
+        copy_rows(c, "snapshots", cols, table.itertuples(index=False, name=None))
+        c.cursor().executemany("""INSERT INTO list_members VALUES (%s, %s, %s)
+                                  ON CONFLICT (isin) DO UPDATE SET last_seen = excluded.last_seen""",
+                               [(i, snapshot_date, snapshot_date) for i in shown["isin"]])
+    bars.prune(started.date(), BAR_KEEP_DAYS)
     snap.to_csv(SNAPSHOT_DIR / f"{snapshot_date}.csv", index=False)
     return _finish(snapshot_date, started, price_day.isoformat(), "partial" if missing > 0.5 * len(work) or nifty is None or nse is None or bse is None else "ok", notes)
 
@@ -297,14 +296,17 @@ def _finish(snapshot_date: str, started: datetime, price_date: str | None, statu
     rec = (snapshot_date, started.isoformat(timespec="seconds"), datetime.now(IST).isoformat(timespec="seconds"),
            price_date, status, json.dumps(notes))
     with connect() as c:
-        c.execute("INSERT OR REPLACE INTO runs VALUES (?,?,?,?,?,?)", rec)
+        c.execute("""INSERT INTO runs VALUES (%s, %s, %s, %s, %s, %s)
+                     ON CONFLICT (snapshot_date) DO UPDATE SET started_ist = excluded.started_ist,
+                     finished_ist = excluded.finished_ist, price_date = excluded.price_date,
+                     status = excluded.status, notes = excluded.notes""", rec)
     return {"snapshot_date": snapshot_date, "status": status, "notes": notes}
 
 
 def latest_snapshot() -> tuple[pd.DataFrame, dict | None]:
     with connect() as c:
         run = c.execute("SELECT * FROM runs ORDER BY snapshot_date DESC LIMIT 1").fetchone()
-        good = c.execute("SELECT MAX(snapshot_date) FROM snapshots").fetchone()[0]
-        df = pd.read_sql("""SELECT s.*, m.first_seen, m.last_seen FROM snapshots s
-                            LEFT JOIN list_members m ON m.isin = s.isin WHERE s.snapshot_date=?""", c, params=(good,))
+    df = read_df("""SELECT s.*, m.first_seen, m.last_seen FROM snapshots s
+                    LEFT JOIN list_members m ON m.isin = s.isin
+                    WHERE s.snapshot_date = (SELECT MAX(snapshot_date) FROM snapshots)""")
     return df, dict(run) if run else None

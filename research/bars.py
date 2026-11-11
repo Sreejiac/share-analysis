@@ -1,4 +1,4 @@
-"""Local store of official daily bars from NSE and BSE bhavcopy files."""
+"""Official daily bars from NSE and BSE bhavcopy files, stored in Supabase."""
 import logging
 import re
 import time
@@ -9,34 +9,16 @@ import requests
 
 from . import universe as uni
 from .config import USER_AGENT
-from .db import connect
+from .db import connect, copy_rows, read_copy, read_df
 
 log = logging.getLogger("bars")
 SOURCES = {"NSE": (uni.NSE_URL, uni.parse_nse), "BSE": (uni.BSE_URL, uni.parse_bse)}
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS daily_bars (
-    exchange TEXT, code TEXT, date TEXT, isin TEXT, open REAL, high REAL, low REAL, close REAL,
-    prev_close REAL, volume REAL, turnover REAL, PRIMARY KEY (exchange, code, date)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS bars_date ON daily_bars(date);
-CREATE TABLE IF NOT EXISTS bar_files (exchange TEXT, date TEXT, status TEXT, PRIMARY KEY (exchange, date));
-"""
-
-
-CA_SCHEMA = """
-CREATE TABLE IF NOT EXISTS corp_actions (
-    symbol TEXT, isin TEXT, ex_date TEXT, subject TEXT, factor REAL, PRIMARY KEY (symbol, ex_date, subject)
-);
-"""
+BAR_COLUMNS = ("exchange", "code", "date", "isin", "open", "high", "low", "close", "volume")
 STANDARD_SPLITS = (2, 2.5, 3, 4, 5, 10, 20)
 RE_FACE = re.compile(r"from\s+(?:rs|re)\.?\s*([\d.]+).*?to\s+(?:rs|re)\.?\s*([\d.]+)", re.I)
 RE_BONUS = re.compile(r"bonus\s+(\d+)\s*:\s*(\d+)", re.I)
-
-
-def _connect():
-    conn = connect()
-    conn.executescript(SCHEMA + CA_SCHEMA)
-    return conn
+MARK_FILE = """INSERT INTO bar_files VALUES (%s, %s, %s)
+               ON CONFLICT (exchange, date) DO UPDATE SET status = excluded.status"""
 
 
 def action_factor(subject: str) -> float | None:
@@ -65,8 +47,12 @@ def fetch_actions(start: date, end: date) -> int:
         if factor and it.get("exDate") not in (None, "-"):
             ex = datetime.strptime(it["exDate"], "%d-%b-%Y").date().isoformat()
             rows.append((it["symbol"], it.get("isin"), ex, it["subject"], factor))
-    with _connect() as c:
-        c.executemany("INSERT OR REPLACE INTO corp_actions VALUES (?,?,?,?,?)", rows)
+    rows = list({(r[0], r[2], r[3]): r for r in rows}.values())
+    if rows:
+        with connect() as c:
+            c.cursor().executemany(
+                """INSERT INTO corp_actions VALUES (%s, %s, %s, %s, %s)
+                   ON CONFLICT (symbol, ex_date, subject) DO UPDATE SET isin = excluded.isin, factor = excluded.factor""", rows)
     return len(rows)
 
 
@@ -96,9 +82,10 @@ def adjust(d: pd.DataFrame, actions: dict[pd.Timestamp, float]) -> tuple[pd.Data
 
 def load_adjusted() -> dict[tuple[str, str], tuple[pd.DataFrame, dict]]:
     """Adjusted series for every code. BSE lines reuse NSE's action through the shared ISIN."""
-    with _connect() as c:
-        b = pd.read_sql("SELECT * FROM daily_bars", c, parse_dates=["date"])
-        ca = pd.read_sql("SELECT symbol, isin, ex_date, factor FROM corp_actions", c, parse_dates=["ex_date"])
+    b = read_copy(f"SELECT {', '.join(BAR_COLUMNS)} FROM daily_bars",
+                  dtype={"exchange": str, "code": str, "isin": str}, parse_dates=["date"])
+    ca = read_df("SELECT symbol, isin, ex_date, factor FROM corp_actions")
+    ca["ex_date"] = pd.to_datetime(ca["ex_date"])
     if b.empty:
         return {}
     b = b.sort_values(["exchange", "code", "date"])
@@ -120,17 +107,24 @@ def store_file(exchange: str, df: pd.DataFrame, day: date) -> int:
     frame = pd.DataFrame({
         "exchange": exchange, "code": code.astype(str), "date": day.isoformat(), "isin": df["ISIN"].astype(str),
         "open": df["OpnPric"], "high": df["HghPric"], "low": df["LwPric"], "close": df["ClsPric"],
-        "prev_close": df["PrvsClsgPric"], "volume": df["TtlTradgVol"], "turnover": df["TtlTrfVal"],
+        "volume": df["TtlTradgVol"],
     }).drop_duplicates(["exchange", "code", "date"])
-    with _connect() as c:
-        c.executemany("INSERT OR REPLACE INTO daily_bars VALUES (?,?,?,?,?,?,?,?,?,?,?)", frame.itertuples(index=False, name=None))
-        c.execute("INSERT OR REPLACE INTO bar_files VALUES (?,?,?)", (exchange, day.isoformat(), "ok"))
+    frame = frame.astype(object).where(frame.notna(), None)
+    with connect() as c, c.transaction():
+        c.execute("DELETE FROM daily_bars WHERE exchange = %s AND date = %s", (exchange, day))
+        copy_rows(c, "daily_bars", BAR_COLUMNS, frame.itertuples(index=False, name=None))
+        c.execute(MARK_FILE, (exchange, day.isoformat(), "ok"))
     return len(frame)
+
+
+def prune(today: date, keep_days: int) -> None:
+    with connect() as c:
+        c.execute("DELETE FROM daily_bars WHERE date < %s", (today - timedelta(days=keep_days),))
 
 
 def backfill(today: date, days: int = 430, pause: float = 0.4) -> dict[str, int]:
     """Fetch each missing weekday file. A date with no file counts as a holiday once it is 3 days old."""
-    with _connect() as c:
+    with connect() as c:
         done = {(r[0], r[1]) for r in c.execute("SELECT exchange, date FROM bar_files")}
     counts = {"NSE": 0, "BSE": 0}
     for back in range(days, -1, -1):
@@ -149,8 +143,8 @@ def backfill(today: date, days: int = 430, pause: float = 0.4) -> dict[str, int]
                 store_file(exchange, parser(raw), day)
                 counts[exchange] += 1
             elif back >= 3:
-                with _connect() as c:
-                    c.execute("INSERT OR REPLACE INTO bar_files VALUES (?,?,?)", (exchange, day.isoformat(), "none"))
+                with connect() as c:
+                    c.execute(MARK_FILE, (exchange, day.isoformat(), "none"))
             time.sleep(pause)
         if back % 20 == 0:
             log.info("backfill reached %s: %s", day, counts)

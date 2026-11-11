@@ -1,6 +1,7 @@
 """Official NSE/BSE end-of-day files: build the share universe and resolve searches."""
 import io
 import re
+import time
 import zipfile
 from datetime import date, timedelta
 
@@ -98,15 +99,28 @@ def exchange_label(row) -> str:
 
 def save_instruments(df: pd.DataFrame, price_date: str) -> None:
     with connect() as c:
-        c.executemany(
+        c.cursor().executemany(
             """INSERT INTO instruments (isin,name,nse_symbol,nse_series,bse_code,bse_symbol,bse_group,close,price_date)
-               VALUES (?,?,?,?,?,?,?,?,?)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT(isin) DO UPDATE SET name=excluded.name, nse_symbol=excluded.nse_symbol,
                nse_series=excluded.nse_series, bse_code=excluded.bse_code, bse_symbol=excluded.bse_symbol,
                bse_group=excluded.bse_group, close=excluded.close, price_date=excluded.price_date""",
             [(r.isin, r.name, r.nse_symbol, r.nse_series, r.bse_code, r.bse_symbol, r.bse_group, r.close, price_date)
              for r in df.itertuples(index=False)],
         )
+    _instrument_cache["at"] = 0.0
+
+
+_instrument_cache: dict = {"at": 0.0, "rows": []}
+
+
+def instruments() -> list[dict]:
+    """All listed shares, held in memory for 10 minutes so each search avoids a database round trip."""
+    if not _instrument_cache["rows"] or time.monotonic() - _instrument_cache["at"] > 600:
+        with connect() as c:
+            _instrument_cache["rows"] = [dict(r) for r in c.execute("SELECT * FROM instruments")]
+        _instrument_cache["at"] = time.monotonic()
+    return _instrument_cache["rows"]
 
 
 def _norm(s: str) -> str:
@@ -119,8 +133,7 @@ def search(query: str, limit: int = 8) -> list[dict]:
     q = query.strip()
     if not q:
         return []
-    with connect() as c:
-        rows = [dict(r) for r in c.execute("SELECT * FROM instruments")]
+    rows = instruments()
     u = q.upper()
     exact = [r for r in rows if u in (r["nse_symbol"], r["bse_symbol"], r["bse_code"], r["isin"])]
     if exact:

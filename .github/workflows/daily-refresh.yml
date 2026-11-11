@@ -1,0 +1,26 @@
+name: Daily refresh
+
+on:
+  schedule:
+    - cron: "45 1 * * *" # 07:15 India time; GitHub may start it several minutes late
+  workflow_dispatch:
+
+concurrency:
+  group: daily-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Build today's snapshot in Supabase
+        run: python scripts/daily_refresh.py --meta-budget 600
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
