@@ -1,0 +1,14 @@
+groq>=1.7
+streamlit>=1.67
+pandas>=3.1
+numpy
+yfinance>=1.8
+fastembed>=0.9
+feedparser
+pypdf
+youtube-transcript-api
+rapidfuzz
+python-dotenv
+requests
+tzdata
+pytest
