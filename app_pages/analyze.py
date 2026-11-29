@@ -20,7 +20,8 @@ def ask_model(prompt: str) -> tuple[str, str | None] | None:
     try:
         return llm.generate(prompt)
     except groq.AuthenticationError:
-        st.error("Groq could not authenticate. Check GROQ_API_KEY in the .env file, then restart the app.")
+        st.error("Groq could not authenticate. Update GROQ_API_KEY in the app's Secrets (Streamlit Cloud: Manage app > Settings > Secrets) "
+                 "or in the .env file when running locally, then restart the app.")
     except groq.RateLimitError:
         st.error("Groq's rate limit was reached. Wait a minute and try again.")
     except (groq.APIConnectionError, groq.APIStatusError) as e:
@@ -65,7 +66,7 @@ if selected:
             try:
                 st.write("Calculating price, risk and technical data")
                 dossier = analysis.build_dossier(selected)
-                st.write("Refreshing filings, news and YouTube sources")
+                st.write("Refreshing filings and news sources")
                 gaps = sources.ingest(selected)
                 st.write("Searching the knowledge base")
                 book = llm.SourceBook()

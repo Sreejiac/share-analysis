@@ -24,7 +24,7 @@ def _load_hosted_secrets(names: tuple[str, ...]) -> None:
         pass
 
 
-_load_hosted_secrets(("SUPABASE_DB_URL", "GROQ_API_KEY", "YOUTUBE_API_KEY", "GROQ_MODEL"))
+_load_hosted_secrets(("SUPABASE_DB_URL", "GROQ_API_KEY", "GROQ_MODEL"))
 
 IST = ZoneInfo("Asia/Kolkata")
 DATA_DIR = Path(os.getenv("SHARE_RESEARCH_DATA", Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ShareResearch"))
@@ -36,7 +36,6 @@ SNAPSHOT_DIR.mkdir(exist_ok=True)
 
 SUPABASE_DB_URL = os.getenv("SUPABASE_DB_URL", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "")
 SNAPSHOT_KEEP_DAYS = 45  # Supabase's free tier holds 500 MB, so old rows are pruned
 BAR_KEEP_DAYS = 430
 

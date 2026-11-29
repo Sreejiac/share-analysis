@@ -11,7 +11,7 @@ import requests
 from pypdf import PdfReader
 
 from . import rag
-from .config import IST, USER_AGENT, YOUTUBE_API_KEY
+from .config import IST, USER_AGENT
 from .db import connect
 
 TTL_HOURS = 6
@@ -90,35 +90,7 @@ def fetch_news(inst: dict, known: set[str]) -> str | None:
     return None if kept else "No matching news found in the last 45 days."
 
 
-def fetch_youtube(inst: dict, known: set[str]) -> str | None:
-    if not YOUTUBE_API_KEY:
-        return "YouTube not searched: YOUTUBE_API_KEY is not set."
-    since = (datetime.now(IST) - timedelta(days=90)).strftime("%Y-%m-%dT00:00:00Z")
-    r = requests.get("https://www.googleapis.com/youtube/v3/search", timeout=25, params={
-        "part": "snippet", "type": "video", "maxResults": 6, "order": "relevance", "publishedAfter": since,
-        "q": f"{clean_name(inst['name'])} share analysis", "key": YOUTUBE_API_KEY})
-    if r.status_code != 200:
-        return f"YouTube search returned HTTP {r.status_code}."
-    from youtube_transcript_api import YouTubeTranscriptApi
-    api, missing, items = YouTubeTranscriptApi(), 0, r.json().get("items", [])
-    for it in items:
-        vid, sn = it["id"]["videoId"], it["snippet"]
-        if rag.dedupe_key(inst["isin"], "youtube", f"https://www.youtube.com/watch?v={vid}") in known:
-            continue
-        try:
-            text = " ".join(s.text for s in api.fetch(vid, languages=["en", "en-IN", "hi"]))
-            note = "Opinion. Transcript retrieved; claims are unverified unless matched to a filing."
-        except Exception:  # transcripts are frequently disabled or blocked
-            text, note = sn.get("description", ""), "Opinion. Title and description only; transcript unavailable."
-            missing += 1
-        rag.add_document(inst["isin"], "youtube", html.unescape(sn["title"]), f"https://www.youtube.com/watch?v={vid}",
-                         sn.get("channelTitle", "YouTube"), sn.get("publishedAt", "")[:10], f"{html.unescape(sn['title'])}. {text}", note, known)
-    if not items:
-        return "No recent YouTube videos found."
-    return f"Transcript unavailable for {missing} of {len(items)} videos." if missing else None
-
-
-FETCHERS = {"filing": fetch_nse_filings, "news": fetch_news, "youtube": fetch_youtube}
+FETCHERS = {"filing": fetch_nse_filings, "news": fetch_news}
 
 
 def ingest(inst: dict, force: bool = False) -> dict[str, str]:

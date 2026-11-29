@@ -8,7 +8,6 @@ psycopg[binary]>=3.2
 psycopg-pool>=3.2
 feedparser
 pypdf
-youtube-transcript-api
 rapidfuzz
 python-dotenv
 requests

@@ -4,7 +4,7 @@ import streamlit as st
 from research import rag, sources, universe
 
 st.html('<div class="page-head"><div class="eyebrow">YOUR SOURCES</div><h1>Knowledge base</h1>'
-        '<p>Filings, news and YouTube sources are fetched per share when you run an analysis. Add your own documents here.</p></div>')
+        '<p>Filings and news are fetched per share when you run an analysis. Add your own documents here.</p></div>')
 
 summary = rag.corpus_summary()
 if summary:

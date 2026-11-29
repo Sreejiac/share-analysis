@@ -221,7 +221,7 @@ def test_split_narrative_marks_missing_parts():
 def test_report_has_all_sections_in_order_with_verdict_from_code():
     d = dossier()
     v = report.verdict(d, {}, 3)
-    text = report.compose(d, v, dict.fromkeys(llm.SECTIONS, "note"), [], {"youtube": "no key"}, 2)
+    text = report.compose(d, v, dict.fromkeys(llm.SECTIONS, "note"), [], {"news": "no key"}, 2)
     assert [int(x) for x in re.findall(r"^### (\d+)\.", text, re.M)] == list(range(1, 12))
     assert "**Mixed. Wait for better conditions.**" in text and "no key" in text and "2 AI-written" in text
     assert "No figure is given" in text

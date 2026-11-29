@@ -14,7 +14,7 @@ A RAG chatbot for individual NSE and BSE shares: a daily list of shares at or un
 ## Setup
 
 1. Create a Supabase project. Copy its **Session pooler** connection string (Connect > Direct > Session pooler > URI).
-2. Copy `.env.example` to `.env` and set `GROQ_API_KEY` and `SUPABASE_DB_URL`. `YOUTUBE_API_KEY` is optional.
+2. Copy `.env.example` to `.env` and set `GROQ_API_KEY` and `SUPABASE_DB_URL`.
 3. Install and run, with Python 3.13:
 
    ```powershell
@@ -49,7 +49,7 @@ Anyone with the app's link can use it and your Groq quota, so restrict viewers i
 | Daily job | `research/refresh.py` | Ranking, risk flags, dated snapshot, bullish list |
 | Analytics | `research/indicators.py` | All price calculations, base rates and scenario ranges |
 | Fact sheet | `research/analysis.py` | Per-share data for the report |
-| Sources | `research/sources.py` | NSE filings, news RSS, YouTube, uploads |
+| Sources | `research/sources.py` | NSE filings, news RSS, uploads |
 | Retrieval | `research/rag.py` | pgvector similarity and Postgres full-text search, fused by reciprocal rank |
 | Report | `research/report.py` | Fixed-rule verdict and every figure in the report |
 | Answering | `research/llm.py` | Prompt and commentary through Groq |
