@@ -43,30 +43,58 @@ def annual_vol(close: pd.Series, bars: int = TRADING_DAYS) -> float | None:
     return float(r.std() * math.sqrt(TRADING_DAYS)) if len(r) >= 60 else None
 
 
-def bullish_signals(df: pd.DataFrame, bench: pd.Series | None) -> dict:
-    """The defined bullish rule: the trend test must pass, plus at least 4 of the other 5."""
+def _signal_inputs(df: pd.DataFrame, bench: pd.Series | None) -> dict | None:
+    """Shared inputs for the bullish and bearish rules; None when history is too short."""
     c, v = df["Close"].dropna(), df["Volume"].fillna(0)
     if len(c) < 210:
-        return {"bullish": False, "score": 0, "detail": {}, "reason": "under 210 trading days of history"}
-    sma50, sma200, last = c.rolling(50).mean().iloc[-1], c.rolling(200).mean().iloc[-1], c.iloc[-1]
-    r = rsi(c).iloc[-1]
+        return None
     line, sig = macd(c)
     rel = None
     if bench is not None:
         b = bench.reindex(c.index).ffill().dropna()
         if len(b) > 64:
             rel = (c.iloc[-1] / c.iloc[-64]) - (b.iloc[-1] / b.iloc[-64])
-    tests = {
-        "trend: close > 50-day avg > 200-day avg": bool(last > sma50 > sma200),
-        "momentum: RSI(14) between 50 and 75": bool(50 <= r <= 75),
-        "MACD line above signal": bool(line.iloc[-1] > sig.iloc[-1]),
-        "within 15% of 52-week high": bool(last >= 0.85 * c.tail(TRADING_DAYS).max()),
-        "20-day avg volume at or above 60-day avg": bool(v.tail(20).mean() >= v.tail(60).mean()),
-        "3-month return beats Nifty 500": bool(rel is not None and rel > 0),
-    }
-    trend_ok = tests["trend: close > 50-day avg > 200-day avg"]
+    year = c.tail(TRADING_DAYS)
+    return {"last": c.iloc[-1], "sma50": c.rolling(50).mean().iloc[-1], "sma200": c.rolling(200).mean().iloc[-1],
+            "rsi": rsi(c).iloc[-1], "macd": line.iloc[-1], "signal": sig.iloc[-1], "high": year.max(), "low": year.min(),
+            "vol_up": v.tail(20).mean() >= v.tail(60).mean(), "rel": rel}
+
+
+def _apply_rule(tests: dict[str, bool], label: str) -> dict:
+    """The trend test must pass, plus at least 4 of the other 5."""
+    trend_ok = next(ok for k, ok in tests.items() if k.startswith("trend"))
     others = sum(ok for k, ok in tests.items() if not k.startswith("trend"))
-    return {"bullish": trend_ok and others >= 4, "score": int(trend_ok) + others, "detail": tests}
+    return {label: trend_ok and others >= 4, "score": int(trend_ok) + others, "detail": tests}
+
+
+def bullish_signals(df: pd.DataFrame, bench: pd.Series | None) -> dict:
+    """The defined bullish rule: the trend test must pass, plus at least 4 of the other 5."""
+    x = _signal_inputs(df, bench)
+    if x is None:
+        return {"bullish": False, "score": 0, "detail": {}, "reason": "under 210 trading days of history"}
+    return _apply_rule({
+        "trend: close > 50-day avg > 200-day avg": bool(x["last"] > x["sma50"] > x["sma200"]),
+        "momentum: RSI(14) between 50 and 75": bool(50 <= x["rsi"] <= 75),
+        "MACD line above signal": bool(x["macd"] > x["signal"]),
+        "within 15% of 52-week high": bool(x["last"] >= 0.85 * x["high"]),
+        "20-day avg volume at or above 60-day avg": bool(x["vol_up"]),
+        "3-month return beats Nifty 500": bool(x["rel"] is not None and x["rel"] > 0),
+    }, "bullish")
+
+
+def bearish_signals(df: pd.DataFrame, bench: pd.Series | None) -> dict:
+    """The mirror of the bullish rule: the downtrend test must pass, plus at least 4 of the other 5."""
+    x = _signal_inputs(df, bench)
+    if x is None:
+        return {"bearish": False, "score": 0, "detail": {}, "reason": "under 210 trading days of history"}
+    return _apply_rule({
+        "trend: close < 50-day avg < 200-day avg": bool(x["last"] < x["sma50"] < x["sma200"]),
+        "momentum: RSI(14) between 25 and 50": bool(25 <= x["rsi"] <= 50),
+        "MACD line below signal": bool(x["macd"] < x["signal"]),
+        "within 15% of 52-week low": bool(x["last"] <= 1.15 * x["low"]),
+        "20-day avg volume at or above 60-day avg": bool(x["vol_up"]),
+        "3-month return trails Nifty 500": bool(x["rel"] is not None and x["rel"] < 0),
+    }, "bearish")
 
 
 def drawdown_episodes(close: pd.Series, top: int = 3, min_depth: float = 0.10) -> list[dict]:

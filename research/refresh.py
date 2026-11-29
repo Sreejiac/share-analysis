@@ -123,7 +123,7 @@ def metrics(df: pd.DataFrame, bench: pd.Series | None, price_date: pd.Timestamp,
         "turnover_cr": None if pd.isna(turnover) else float(turnover),
         "zero_days": float((last60["Volume"].fillna(0) == 0).mean()) if len(last60) else 1.0,
         "mismatch": bool(c.index[-1] == price_date and last_px and abs(last_px / close - 1) > 0.03) if len(c) else False,
-        "signals": sig,
+        "signals": sig, "bear": ind.bearish_signals(df, bench),
     }
 
 
@@ -268,6 +268,8 @@ def run_refresh(meta_budget_s: float = 900) -> dict:
             "turnover_20d_cr": m["turnover_cr"], "vol_1y": m["vol"], "mcap_cr": mcap, "flags": "; ".join(risk_flags(r, m)),
             "bullish": int(m["signals"]["bullish"] and (m["turnover_cr"] or 0) >= 0.1),
             "bullish_score": m["signals"]["score"], "bullish_detail": json.dumps(m["signals"]["detail"]),
+            "bearish": int(m["bear"]["bearish"] and (m["turnover_cr"] or 0) >= 0.1),
+            "bearish_score": m["bear"]["score"], "bearish_detail": json.dumps(m["bear"]["detail"]),
             "under_cap": bool(r["close"] <= PRICE_CAP),
         })
     snap = pd.DataFrame(rows)

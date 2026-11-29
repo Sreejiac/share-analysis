@@ -120,6 +120,7 @@ def build_dossier(inst: dict) -> dict:
                             "stress_vs_nifty500": ind.stress_behaviour(close, market) if market is not None else {"available": False}},
         "technicals": {
             "bullish_rule": {**ind.bullish_signals(df, market), "score_out_of": 6},
+            "bearish_rule": {**ind.bearish_signals(df, market), "score_out_of": 6},
             "daily": ind.timeframe_state(close, 50, 200), "weekly": ind.timeframe_state(weekly, 10, 40), "monthly": ind.timeframe_state(monthly, 6, 12),
             "atr14_rs": _num(a.iloc[-1]), "volume_20d_vs_60d_ratio": _num(v.tail(20).mean() / v.tail(60).mean()) if v.tail(60).mean() else None,
             "support_resistance": ind.support_resistance(df), "candlesticks_last_5_sessions": ind.candlestick_patterns(df),

@@ -46,7 +46,7 @@ Anyone with the app's link can use it and your Groq quota, so restrict viewers i
 | Storage | `research/db.py` | Supabase connection pool, table definitions, bulk reads and writes |
 | Universe | `research/universe.py` | Official NSE and BSE bhavcopy files, merged by ISIN, plus ticker search |
 | Price history | `research/bars.py` | Daily bars and split and bonus adjustment |
-| Daily job | `research/refresh.py` | Ranking, risk flags, dated snapshot, bullish list |
+| Daily job | `research/refresh.py` | Ranking, risk flags, dated snapshot, bullish and bearish lists |
 | Analytics | `research/indicators.py` | All price calculations, base rates and scenario ranges |
 | Fact sheet | `research/analysis.py` | Per-share data for the report |
 | Sources | `research/sources.py` | NSE filings, news RSS, uploads |

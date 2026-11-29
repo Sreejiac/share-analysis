@@ -99,6 +99,18 @@ def test_bullish_rule_true_for_rising_false_for_falling():
     assert not ind.bullish_signals(frame(up[:100]), flat)["bullish"]
 
 
+def test_bearish_rule_mirrors_bullish():
+    rng = np.random.default_rng(1)
+    up = 100 * np.exp(np.cumsum(0.002 + rng.normal(0, 0.004, 400)))
+    down = 100 * np.exp(np.cumsum(-0.002 + rng.normal(0, 0.004, 400)))
+    flat = pd.Series(100.0, index=frame(up).index)
+    bear = ind.bearish_signals(frame(down), flat)
+    assert bear["detail"]["trend: close < 50-day avg < 200-day avg"] and bear["detail"]["3-month return trails Nifty 500"]
+    assert not ind.bearish_signals(frame(up), flat)["bearish"]
+    assert not ind.bearish_signals(frame(down[:100]), flat)["bearish"]
+    assert not ind.bullish_signals(frame(down), flat)["bullish"]
+
+
 def test_base_rate_withheld_on_short_history_and_bounded():
     assert ind.base_rates(frame(np.linspace(1, 2, 300))["Close"])["defensible"] is False
     rng = np.random.default_rng(2)

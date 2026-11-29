@@ -56,9 +56,12 @@ st.space("large")
 st.html('<div class="page-head"><div class="eyebrow">DAILY LIST</div><h1>Today\'s shares at or under ₹300</h1>'
         f'<p>Official exchange closes for {escape(str(price_date))}, not live quotes. Data as of {datetime.fromisoformat(as_of).strftime("%d %b %Y, %I:%M %p")} IST.</p></div>')
 
-a, b, c, d = st.columns(4)
+has_bearish = "bearish" in frame and frame["bearish"].notna().any()
+bearish_now = frame[(frame["bearish"] == 1) & frame["under_cap"]] if has_bearish else frame.head(0)
+a, b, e, c, d = st.columns(5)
 a.metric("Ranked shares", f"{ranked:,}", border=True)
 b.metric("Still bullish", f"{int(df['bullish'].sum()):,}", border=True)
+e.metric("Strongly bearish", f"{len(bearish_now):,}" if has_bearish else "After next refresh", border=True)
 c.metric("Nifty 500, one year", f"{df['nifty500_1y'].dropna().iloc[0]:.1%}" if df["nifty500_1y"].notna().any() else "Unavailable", border=True)
 d.metric("Price date", str(price_date), border=True)
 
@@ -78,7 +81,7 @@ with st.expander("Refresh details"):
     for note in json.loads(run["notes"]):
         st.write(note)
 
-view = st.segmented_control("List", ["Top one-year performers", "Still showing strong bullish signals"],
+view = st.segmented_control("List", ["Top one-year performers", "Still showing strong bullish signals", "Showing strong bearish signals"],
                             default="Top one-year performers", label_visibility="collapsed", required=True)
 
 config = {
@@ -107,19 +110,39 @@ if view == "Top one-year performers":
             st.caption("Sector data was not available for these shares.")
         rows = shown[shown["sector"] == sector].sort_values("ret_1y", ascending=False)
         st.dataframe(rows[base], column_config=config, hide_index=True, alt=f"Top one-year performers in {sector}")
-else:
+
+
+def strong(detail: str) -> str:
+    return "; ".join(k for k, ok in json.loads(detail).items() if ok)
+
+
+signal_config = {**config, "sector": "Sector", "score": "Signals met", "signals": st.column_config.TextColumn("Signals still strong", width="large"),
+                 "first_seen": "First listed", "as_of_ist": "Last checked (IST)"}
+
+if view == "Still showing strong bullish signals":
     st.caption("Rule: close above 50-day average above 200-day average, plus at least four of: RSI 50 to 75, MACD above signal, "
                "within 15% of 52-week high, 20-day volume at or above 60-day, 3-month return beating Nifty 500. Median daily turnover must be at least ₹10 lakh.")
     bull = df[(df["bullish"] == 1) & df["first_seen"].notna()].copy().sort_values(["bullish_score", "ret_1y"], ascending=False)
     if bull.empty:
         st.info("No share from current or earlier lists meets the bullish rule today.")
     else:
-        def strong(detail: str) -> str:
-            return "; ".join(k for k, ok in json.loads(detail).items() if ok)
         bull["signals"] = bull["bullish_detail"].map(strong)
         bull["score"] = bull["bullish_score"].astype(str) + "/6"
         bull["flags"] = [("Now above price cap; " if not uc else "") + f for uc, f in zip(bull["under_cap"].astype(bool), bull["flags"])]
         cols = ["name", "symbol", "exchange", "sector", "close", "ret_1y", "score", "signals", "first_seen", "as_of_ist", "turnover_20d_cr", "flags"]
         st.dataframe(bull[cols], hide_index=True, alt="Shares still meeting the bullish rule",
-                     column_config={**config, "sector": "Sector", "score": "Signals met", "signals": st.column_config.TextColumn("Signals still strong", width="large"),
-                                    "first_seen": "First listed", "as_of_ist": "Last checked (IST)"})
+                     column_config=signal_config)
+elif view == "Showing strong bearish signals":
+    st.caption("Rule: close below 50-day average below 200-day average, plus at least four of: RSI 25 to 50, MACD below signal, "
+               f"within 15% of 52-week low, 20-day volume at or above 60-day, 3-month return trailing Nifty 500. Shares at or under ₹{PRICE_CAP:.0f} "
+               "with median daily turnover of at least ₹10 lakh. A falling trend can reverse at any time; this list is not advice to sell or short.")
+    if not has_bearish:
+        st.info("The bearish list appears after the next daily refresh, which calculates it for every share.")
+    elif bearish_now.empty:
+        st.info("No share at or under the price cap meets the bearish rule today.")
+    else:
+        bear = bearish_now.sort_values(["bearish_score", "ret_1y"], ascending=[False, True]).copy()
+        bear["signals"] = bear["bearish_detail"].map(strong)
+        bear["score"] = bear["bearish_score"].astype(int).astype(str) + "/6"
+        cols = ["name", "symbol", "exchange", "sector", "close", "ret_1y", "score", "signals", "as_of_ist", "turnover_20d_cr", "flags"]
+        st.dataframe(bear[cols], hide_index=True, alt="Shares meeting the bearish rule", column_config=signal_config)

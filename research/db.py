@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     ret_1y DOUBLE PRECISION, nifty500_1y DOUBLE PRECISION, excess_1y DOUBLE PRECISION, sector_benchmark TEXT,
     sector_bench_1y DOUBLE PRECISION, turnover_20d_cr DOUBLE PRECISION, vol_1y DOUBLE PRECISION,
     mcap_cr DOUBLE PRECISION, flags TEXT, overall_rank DOUBLE PRECISION, bullish INTEGER, bullish_score INTEGER,
-    bullish_detail TEXT, under_cap INTEGER, PRIMARY KEY (snapshot_date, isin)
+    bullish_detail TEXT, under_cap INTEGER, bearish INTEGER, bearish_score INTEGER, bearish_detail TEXT,
+    PRIMARY KEY (snapshot_date, isin)
 );
 CREATE TABLE IF NOT EXISTS list_members (isin TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT);
 CREATE TABLE IF NOT EXISTS runs (
@@ -105,6 +106,10 @@ def _get_pool() -> ConnectionPool:
             with pool.connection() as c:
                 if c.execute("SELECT to_regclass('public.corp_actions')").fetchone()[0] is None:
                     c.execute(SCHEMA)
+                if c.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                             "AND table_name = 'snapshots' AND column_name = 'bearish'").fetchone() is None:
+                    c.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS bearish INTEGER, "
+                              "ADD COLUMN IF NOT EXISTS bearish_score INTEGER, ADD COLUMN IF NOT EXISTS bearish_detail TEXT")
             _pool = pool
     return _pool
 

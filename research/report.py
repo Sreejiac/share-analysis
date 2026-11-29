@@ -160,9 +160,12 @@ def _technicals(d: dict) -> str:
     lines.append("- Support: " + (", ".join(f"₹{x['level']:,.2f}" for x in levels["support"]) or "none identified") + ". Resistance: " + (", ".join(f"₹{x['level']:,.2f}" for x in levels["resistance"]) or "none identified") + ".")
     candles = t["candlesticks_last_5_sessions"]
     lines.append("- Candlesticks: " + ("; ".join(f"{c['date']}: {', '.join(c['patterns'])}" for c in candles) if candles else "none detected in the last 5 sessions") + ". These are mechanical labels and weak evidence alone.")
-    rule = t["bullish_rule"]
-    lines.append(f"- Bullish rule: {rule.get('score', 0)} of 6.")
-    lines += [f"  - {'Met' if ok else 'Not met'}: {name}" for name, ok in rule.get("detail", {}).items()]
+    for label, key in (("Bullish", "bullish_rule"), ("Bearish", "bearish_rule")):
+        rule = t.get(key)
+        if rule is None:
+            continue
+        lines.append(f"- {label} rule: {rule.get('score', 0)} of 6.")
+        lines += [f"  - {'Met' if ok else 'Not met'}: {name}" for name, ok in rule.get("detail", {}).items()]
     return "\n".join(lines) + " [D]"
 
 
